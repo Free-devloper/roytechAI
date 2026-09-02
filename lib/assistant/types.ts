@@ -62,8 +62,8 @@ export const HANDOFF_RE = /\[\[HANDOFF\]\]/gi;
 export const HANDOFF_CALL_RE = /\[HANDOFF\(\s*\)\]|\bHANDOFF\(\s*\)/gi;
 export const END_CALL_RE = /\[\[END_CALL\]\]/gi;
 const TOOL_WRAP_RE = /<\|[^|>]*\|>/g;
-const SAFETY_RE = /(?:^|\n)\s*(?:user|response)\s*safety\s*:\s*\w+\s*/gi;
-const SAFETY_INLINE_RE = /\b(?:user|response)\s*safety\s*:\s*\w+/gi;
+const SAFETY_RE = /(?:^|\n)\s*(?:user|response)\s*safety\s*:[^\n]*\n?/gi;
+const SAFETY_INLINE_RE = /\b(?:user|response)\s*safety\s*:\s*\w*/gi;
 
 export function normalizeNavigateTarget(raw: string) {
   const target = raw.trim();

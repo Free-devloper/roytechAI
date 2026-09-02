@@ -7,10 +7,11 @@ import type { AssistantState, ChatTurn, Intent, RetrievedChunk } from "./types";
 
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const NAME_STOP = new Set([
-  "a", "an", "and", "build", "capabilities", "contact", "email", "estimate", "estimator",
-  "hello", "help", "hey", "hi", "how", "human", "is", "my", "name", "no", "ok", "okay",
-  "or", "please", "quote", "services", "show", "site", "start", "team", "tell", "thank",
-  "thanks", "the", "this", "tour", "what", "who", "why", "yes",
+  "a", "an", "and", "are", "build", "can", "capabilities", "contact", "could", "deliver", "did", "do", "does",
+  "email", "estimate", "estimator", "from", "hello", "help", "hey", "hi", "how", "human", "is", "me", "my",
+  "name", "no", "ok", "okay", "or", "our", "please", "quote", "services", "should", "show", "site", "start",
+  "team", "tell", "thank", "thanks", "the", "this", "tour", "us", "we", "what", "when", "where", "which",
+  "who", "why", "will", "with", "would", "yes", "you", "your",
 ]);
 const ASKED_FOR_NAME_RE =
   /(?:share|send|leave)\s+your\s+name|what(?:'s| is)\s+your\s+name|name and email|your name so the team|please share your name|your email so the team/i;
@@ -63,12 +64,22 @@ export function extractName(text: string, history: ChatTurn[]) {
   }
   const lastAssistant = [...history].reverse().find((turn) => turn.role === "assistant");
   if (lastAssistant && ASKED_FOR_NAME_RE.test(lastAssistant.content)) {
+    const trimmed = text.trim();
+    if (
+      /[?]/.test(trimmed) ||
+      /^(how|what|when|where|why|can|could|would|should|do|does|did|is|are|will|please)\b/i.test(trimmed)
+    ) {
+      return null;
+    }
     const compact = extractSpokenEmail(text)
       ? text.replace(EMAIL_RE, "").replace(/\b\S+@\S+\b/g, "").replace(/[,.]/g, " ").trim()
       : text.replace(/[,.]/g, " ").trim();
-    const words = compact.split(/\s+/).filter((word) => /^[A-Za-z][A-Za-z'-]+$/.test(word) && !NAME_STOP.has(word.toLowerCase()));
+    const words = compact
+      .split(/\s+/)
+      .filter((word) => /^[A-Za-z][A-Za-z'-]+$/.test(word) && !NAME_STOP.has(word.toLowerCase()));
     const candidate = words.join(" ");
-    if (words.length >= 1 && words.length <= 3 && compact.length < 80 && isPlausibleName(candidate)) {
+    // Bare replies should be short name-only answers, not full sentences.
+    if (words.length >= 1 && words.length <= 2 && compact.split(/\s+/).length <= 4 && isPlausibleName(candidate)) {
       return titleCaseName(candidate);
     }
   }
@@ -95,7 +106,10 @@ export function historyHasLeadAsk(history: ChatTurn[]) {
   return history.some(
     (turn) =>
       turn.role === "assistant" &&
-      (ASKED_FOR_NAME_RE.test(turn.content) || /share your email|so the team can follow up|pass this to a human/i.test(turn.content)),
+      (ASKED_FOR_NAME_RE.test(turn.content) ||
+        /share your email|provide your email|so the team can follow up|pass this to a human|name and email/i.test(
+          turn.content,
+        )),
   );
 }
 
@@ -119,7 +133,11 @@ export function detectIntent(text: string, history: ChatTurn[], hasLead: boolean
       return "tour";
     }
   }
-  if (/(talk to (a )?human|speak to|contact (the )?team|talk to rehan|hire|start a build|book|schedule|nda|contract|legal|call me|email me)/i.test(t)) {
+  if (
+    /(talk to (a )?human|speak to (a )?(human|person)|contact (the )?team|talk to rehan|hire (you|the team)|start a build|book a call|schedule a call|sign an nda|legal terms|call me|email me|pass (a |this )?brief|hand ?off)/i.test(
+      t,
+    )
+  ) {
     return "handoff";
   }
   if (/(how much|pricing|price|cost|quote|estimate|budget|estimator)/i.test(t)) return "quote";
@@ -185,10 +203,11 @@ Rules:
 - Quotes are indicative ranges, never a contract.
 - Never write "User Safety", "Response Safety", or any safety labels.
 - If the visitor asks for a site tour, do not dump every section in one list and do not wait for them to say next. The product plays the full tour itself. Never emit tool-call tags such as <|tool_call_start|>. For a single section request, put [[NAVIGATE:/#services]] or [[NAVIGATE:/blog]] alone on the last line and say something natural such as "I'll take you to Capabilities."
-- When a human should take over, put [[HANDOFF]] alone on the last line. Then politely ask only for the missing lead fields. Do not re-ask the project story if it is already in the thread.
-- Lead on file: name=${state.leadName || "none"}; email=${state.leadEmail || "none"}. Never say you already have a name or email if that field is none. If both are none, ask for name and email together.
+- Answer the visitor's question first. Do not interrupt a normal Q&A, quote, or delivery explanation with a name/email ask.
+- Only put [[HANDOFF]] when they explicitly want a human follow-up, custom proposal, or to send a brief. Then ask only for missing lead fields. Do not re-ask the project story if it is already in the thread.
+- Lead on file: name=${state.leadName || "none"}; email=${state.leadEmail || "none"}. Never say you already have a name or email if that field is none. If both are none, ask for name and email together. If a field is present, do not ask for it again.
 - If a brief was already sent, confirm that and do not pretend to email from a personal inbox.
-- Keep replies concise, professional, and specific. Write only visitor-facing prose besides those hidden control lines.
+- Keep replies concise, professional, and specific. Prefer short paragraphs or a tight numbered list. Avoid ALL-CAPS section banners unless they are markdown headings. Write only visitor-facing prose besides those hidden control lines.
 - Format in Markdown: **bold** for roles, phases, and key terms; ### headings for section labels such as "Key steps".
 - Write sequential steps as one numbered list, each item on its own line: 1. **Title** – detail. Do not put each step in its own paragraph.
 - When comparing options, stacks, phases, or price bands, use a GitHub-flavored markdown table with a header row and a separator row of dashes. Never use HTML tags.

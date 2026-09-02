@@ -2,7 +2,7 @@ import { sendContactBrief } from "./contact-webhook";
 import { persistTurn, persistVisitor } from "./db";
 import { assistantGraph } from "./graph";
 import { streamChat, toOpenRouterMessages } from "./openrouter";
-import { cleanLeadName, historyHasLeadAsk, historyShowsHandoffSent } from "./prepare";
+import { cleanLeadName, extractEmail, extractName, extractSpokenEmail, historyHasLeadAsk, historyShowsHandoffSent } from "./prepare";
 import { clipDurationMs, estimateSpeechMs, takeSentences, type SpeechClip } from "./speech";
 import {
   HANDOFF_CALL_RE,
@@ -45,9 +45,18 @@ function missingLead(name: string | null, email: string | null): "name" | "email
 function hasCorrectLeadAsk(raw: string, missing: "name" | "email" | "both") {
   const text = raw.toLowerCase();
   const claimedName = /i have your name/.test(text);
-  if (missing === "both") return /name/.test(text) && /email/.test(text) && !claimedName;
-  if (missing === "name") return /share your name|your name/.test(text) && !claimedName;
-  return /share your email|your email/.test(text) && claimedName;
+  const claimedEmail = /i have your email/.test(text);
+  if (missing === "both") return /name/.test(text) && /email/.test(text) && !claimedName && !claimedEmail;
+  if (missing === "name") return /(?:share|provide|send|leave).{0,20}name|what(?:'s| is) your name|your name so the team/i.test(text) && !claimedName;
+  return /(?:share|provide|send|leave).{0,20}email|what(?:'s| is) your email|your email so the team/i.test(text) && !claimedEmail;
+}
+
+function isInformationalIntent(intent: Intent) {
+  return intent === "qa" || intent === "quote" || intent === "navigate" || intent === "tour";
+}
+
+function userProvidedLeadThisTurn(message: string, history: ChatTurn[]) {
+  return Boolean(extractSpokenEmail(message) || extractEmail(message) || extractName(message, history));
 }
 
 function wait(ms: number) {
@@ -155,7 +164,8 @@ export async function runAssistantTurn(
       hasToken(HANDOFF_RE, spoken) ||
       hasToken(HANDOFF_CALL_RE, spoken) ||
       historyHasLeadAsk(state.messages) ||
-      /(talk to (a )?human|contact (the )?team|hire|start a build)/i.test(message)
+      userProvidedLeadThisTurn(message, state.messages) ||
+      /(talk to (a )?human|contact (the )?team|hire|start a build|pass (a |this )?brief|hand ?off)/i.test(message)
     );
   };
 
@@ -283,30 +293,31 @@ export async function runAssistantTurn(
   const navigateMatch = extractNavigateTargets(raw).pop();
   if (navigateMatch && !state.navigateTo) send({ type: "navigate", target: navigateMatch });
 
-  const wantsHandoff =
-    state.handoffNeeded ||
-    hasToken(HANDOFF_RE, raw) ||
-    hasToken(HANDOFF_CALL_RE, raw) ||
-    historyHasLeadAsk(state.messages);
+  const modelRequestedHandoff = hasToken(HANDOFF_RE, raw) || hasToken(HANDOFF_CALL_RE, raw);
+  const missing = missingLead(state.leadName, state.leadEmail);
   const justSentHandoff = await submitHandoffIfReady();
-  if (wantsHandoff && !justSentHandoff && !handoffSent) {
-    const missing = missingLead(state.leadName, state.leadEmail);
-    if (missing) {
-      send({ type: "handoff", sent: false, missing });
-      if (!hasCorrectLeadAsk(raw, missing)) {
-        const ask =
-          missing === "both"
-            ? "\n\nI can pass this to a human on the RoyTech AI team. Please share your name and email."
-            : missing === "name"
-              ? "\n\nI have your email. Please share your name so the team can follow up."
-              : "\n\nI have your name. Please share your email so the team can follow up.";
-        await emitSpoken(ask);
-        raw += ask;
-      }
-    } else {
-      send({ type: "handoff", sent: true });
+  const shouldAskLeads =
+    !justSentHandoff &&
+    !handoffSent &&
+    Boolean(missing) &&
+    (modelRequestedHandoff ||
+      state.intent === "handoff" ||
+      (historyHasLeadAsk(state.messages) &&
+        (userProvidedLeadThisTurn(message, state.messages) || !isInformationalIntent(state.intent))));
+
+  if (shouldAskLeads && missing) {
+    send({ type: "handoff", sent: false, missing });
+    if (!hasCorrectLeadAsk(raw, missing)) {
+      const ask =
+        missing === "both"
+          ? "\n\nI can pass this to a human on the RoyTech AI team. Please share your name and email."
+          : missing === "name"
+            ? "\n\nI have your email. Please share your name so the team can follow up."
+            : "\n\nI have your name. Please share your email so the team can follow up.";
+      await emitSpoken(ask);
+      raw += ask;
     }
-  } else if (handoffSent && wantsHandoff && !justSentHandoff) {
+  } else if (justSentHandoff || handoffSent) {
     send({ type: "handoff", sent: true });
   }
 
