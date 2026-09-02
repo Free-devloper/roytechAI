@@ -87,6 +87,44 @@ export async function* streamChat(messages: Array<{ role: string; content: strin
   }
 }
 
+export async function completeJson(messages: Array<{ role: string; content: string }>, temperature = 0) {
+  const attempt = async (withJsonFormat: boolean) => {
+    const response = await fetch(`${OPENROUTER_URL}/chat/completions`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        model: chatModel(),
+        stream: false,
+        temperature,
+        ...(withJsonFormat ? { response_format: { type: "json_object" } } : {}),
+        messages: withJsonFormat
+          ? messages
+          : [
+              messages[0],
+              ...messages.slice(1),
+              { role: "user", content: "Respond with a single JSON object only. No markdown." },
+            ],
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`JSON chat request failed (${response.status}): ${await response.text()}`);
+    }
+    const json = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const content = json.choices?.[0]?.message?.content?.trim() ?? "";
+    if (!content) throw new Error("JSON chat returned empty content.");
+    const start = content.indexOf("{");
+    const end = content.lastIndexOf("}");
+    const sliced = start >= 0 && end > start ? content.slice(start, end + 1) : content;
+    return JSON.parse(sliced) as unknown;
+  };
+
+  try {
+    return await attempt(true);
+  } catch {
+    return await attempt(false);
+  }
+}
+
 export function toOpenRouterMessages(system: string, history: ChatTurn[]) {
   return [
     { role: "system", content: system },

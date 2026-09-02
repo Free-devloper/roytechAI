@@ -47,23 +47,13 @@ export const TOUR_CLOSE =
   "We're back at the top. What would you like to do next — look closer at a section, get an indicative quote, or send a note to the team?";
 
 export function isSiteTour(text: string) {
-  const t = text.toLowerCase().trim();
-  return (
-    t === "tour" ||
-    /\btour(\s+the)?\s+site\b/.test(t) ||
-    /\bsite tour\b/.test(t) ||
-    /\bwalk me through\b/.test(t) ||
-    /\bshow me (the |around the )?site\b/.test(t) ||
-    /\bshow me around\b/.test(t) ||
-    /\baround the site\b/.test(t) ||
-    /\bguide me (through|around)\b/.test(t) ||
-    /\b(start|give|take) (me )?(a |the |on a )?tour\b/.test(t)
-  );
+  const t = text.toLowerCase();
+  return t.includes("tour") || t.includes("walk me through") || t.includes("show me around");
 }
 
 export function isTourAdvance(text: string) {
-  const t = text.toLowerCase().trim().replace(/[.!?]+$/g, "");
-  return /^(ok(ay)?|alright|sure|yes)?[, ]*(next|continue|go on|keep going|what'?s next)( (section|stop|one))?$/.test(t);
+  const t = text.toLowerCase().trim();
+  return t.includes("next") || t.includes("continue") || t.includes("go on") || t.includes("keep going");
 }
 
 export function lastTourStopIndex(history: Array<{ role: string; content: string }>) {

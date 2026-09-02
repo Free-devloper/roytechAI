@@ -37,6 +37,13 @@ export type AssistantState = {
   leadEmail: string | null;
   handoffSent: boolean;
   handoffNeeded: boolean;
+  wantsHandoff: boolean;
+  assistantAskedForLeads: boolean;
+  userProvidedLeadThisTurn: boolean;
+  hangup: boolean;
+  closeConfirm: boolean;
+  closeDecline: boolean;
+  isTourAdvance: boolean;
   systemPrompt: string;
   compiledNeed: string;
   compiledBrief: string;
