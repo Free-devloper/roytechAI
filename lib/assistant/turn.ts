@@ -16,6 +16,10 @@ import { TOUR_CLOSE, TOUR_INTRO, TOUR_STOPS, lastTourStopIndex, tourStepMarkdown
 import { isValidLeadEmail } from "./understand";
 
 const CLOSE_OFFER = " Would you like me to end the call, or is there something else I can help with?";
+const BRIEF_SENT_CLOSE =
+  "\n\nI've sent your brief to the RoyTech AI team. Someone will follow up shortly. Thanks for chatting — I'll wrap up here. Feel free to come back anytime if you need anything else.";
+const BRIEF_ALREADY_SENT =
+  "\n\nI've already sent your brief to the RoyTech AI team, so I won't send it again. Someone will follow up shortly. Thanks again — I'll wrap up here.";
 
 const LIVE_CALL_RULES = `
 
@@ -23,7 +27,8 @@ You are on a live voice call. You have the same capabilities as the on-site text
 - If they ask to tour the site, or say next during a tour, the product plays the remaining stops. Do not walk the tour yourself and do not wait for "next".
 - Never emit tool-call markup such as <|tool_call_start|>, NAVIGATE('...'), or function calls. The only hidden controls are [[NAVIGATE:/#services]], [[HANDOFF]], and [[END_CALL]].
 - If they want the contact form, put [[NAVIGATE:/#contact]] and collect any missing name and email, then [[HANDOFF]].
-- After the current request is finished — quote given, section shown, brief sent, or question answered — do not hang up yet. Ask once whether they want to end the call or need something else. Do not emit [[END_CALL]] until they confirm they are done.
+- After the current request is finished — quote given, section shown, or question answered — do not hang up yet. Ask once whether they want to end the call or need something else. Do not emit [[END_CALL]] until they confirm they are done.
+- After a contact brief has been sent, thank them, confirm follow-up, and wrap up. Do not keep collecting leads or offer another handoff for the same brief.
 - If they confirm they are finished — goodbye, hang up, that's all, or yes after you asked to end — say a short closing line, then put [[END_CALL]] alone on the last line.
 - Do not end the call while you are still collecting a name, email, or project brief.`;
 
@@ -143,6 +148,27 @@ export async function runAssistantTurn(
     );
   };
 
+  const finishTurn = async (assistantText: string, hangup = false) => {
+    const text =
+      sanitizeAssistantText(assistantText, false) ||
+      "I am here to help with RoyTech AI services, quotes, and site navigation.";
+    await persistTurn(input.visitorId, { role: "user", content: message });
+    await persistTurn(input.visitorId, { role: "assistant", content: text });
+    await persistVisitor(input.visitorId, {
+      leadName: cleanLeadName(state.leadName),
+      leadEmail: state.leadEmail,
+      handoffSent,
+    });
+    if (hangup) send({ type: "hangup" });
+    send({ type: "done" });
+  };
+
+  const closeAfterBrief = async (closing: string) => {
+    await emitSpoken(closing);
+    raw += closing;
+    await finishTurn(raw, Boolean(input.allowHangup));
+  };
+
   const submitHandoffIfReady = async () => {
     if (!shouldSubmitLeads()) return false;
     try {
@@ -160,10 +186,7 @@ export async function runAssistantTurn(
         leadEmail: state.leadEmail,
         handoffSent: true,
       });
-      const confirm = "\n\nI have sent your brief to the RoyTech AI team. Someone will follow up.";
       send({ type: "handoff", sent: true });
-      await emitSpoken(confirm);
-      raw += confirm;
       return true;
     } catch (err) {
       console.error("Contact webhook failed", err);
@@ -186,16 +209,25 @@ export async function runAssistantTurn(
   );
 
   if (userConfirmedHangup) {
-    await submitHandoffIfReady();
+    const sentNow = await submitHandoffIfReady();
+    if (sentNow) {
+      await closeAfterBrief(BRIEF_SENT_CLOSE);
+      return;
+    }
+    if (handoffSent) {
+      await closeAfterBrief(BRIEF_ALREADY_SENT);
+      return;
+    }
     const closing = " Thanks for calling. I'll end the live conversation now.";
     await emitSpoken(closing);
     raw += closing;
-    const assistantText = sanitizeAssistantText(raw, false) || closing.trim();
-    await persistTurn(input.visitorId, { role: "user", content: message });
-    await persistTurn(input.visitorId, { role: "assistant", content: assistantText });
-    await persistVisitor(input.visitorId, { leadName: cleanLeadName(state.leadName), leadEmail: state.leadEmail });
-    send({ type: "hangup" });
-    send({ type: "done" });
+    await finishTurn(raw, true);
+    return;
+  }
+
+  // If the brief was already delivered, never submit again — close politely when they keep pushing handoff.
+  if (handoffSent && (state.wantsHandoff || state.intent === "handoff" || state.userProvidedLeadThisTurn)) {
+    await closeAfterBrief(BRIEF_ALREADY_SENT);
     return;
   }
 
@@ -233,7 +265,11 @@ export async function runAssistantTurn(
     }
     await persistTurn(input.visitorId, { role: "user", content: message });
     await persistTurn(input.visitorId, { role: "assistant", content: spoken });
-    await persistVisitor(input.visitorId, { leadName: cleanLeadName(state.leadName), leadEmail: state.leadEmail });
+    await persistVisitor(input.visitorId, {
+      leadName: cleanLeadName(state.leadName),
+      leadEmail: state.leadEmail,
+      handoffSent,
+    });
     send({ type: "done" });
     return;
   }
@@ -273,8 +309,13 @@ export async function runAssistantTurn(
   const modelRequestedHandoff = hasToken(HANDOFF_RE, raw) || hasToken(HANDOFF_CALL_RE, raw);
   const missing = missingLead(state.leadName, state.leadEmail);
   const justSentHandoff = await submitHandoffIfReady();
+
+  if (justSentHandoff) {
+    await closeAfterBrief(BRIEF_SENT_CLOSE);
+    return;
+  }
+
   const shouldAskLeads =
-    !justSentHandoff &&
     !handoffSent &&
     Boolean(missing) &&
     (modelRequestedHandoff ||
@@ -295,16 +336,14 @@ export async function runAssistantTurn(
       await emitSpoken(ask);
       raw += ask;
     }
-  } else if (justSentHandoff || handoffSent) {
+  } else if (handoffSent) {
     send({ type: "handoff", sent: true });
   }
 
   const visibleDone = sanitizeAssistantText(raw, false).trim();
   const intentDone =
     Boolean(state.quote) ||
-    justSentHandoff ||
     state.intent === "navigate" ||
-    (state.intent === "handoff" && handoffSent && !assistantStillCollecting(raw)) ||
     (state.intent === "qa" && !assistantStillCollecting(raw) && !visibleDone.endsWith("?"));
   if (
     input.allowHangup &&
@@ -316,10 +355,4 @@ export async function runAssistantTurn(
     raw += CLOSE_OFFER;
   }
 
-  const assistantText =
-    sanitizeAssistantText(raw, false) || "I am here to help with RoyTech AI services, quotes, and site navigation.";
-  await persistTurn(input.visitorId, { role: "user", content: message });
-  await persistTurn(input.visitorId, { role: "assistant", content: assistantText });
-  await persistVisitor(input.visitorId, { leadName: cleanLeadName(state.leadName), leadEmail: state.leadEmail });
-  send({ type: "done" });
-}
+  await finishTurn(raw);
