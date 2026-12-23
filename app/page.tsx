@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { submitBuildBrief } from "../lib/contact-client";
 
 type ProjectScope = "AI Agentic System" | "Full-Stack SaaS" | "Enterprise Platform" | "Mobile + Web App";
 
@@ -164,10 +165,13 @@ ESTIMATED BUDGET: ${money.format(detailedEstimate.low)} – ${money.format(detai
   };
 
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting) return;
     setSubmitting(true);
+    setSubmitError(null);
     const formData = new FormData(event.currentTarget);
     const payload = {
       name: formData.get("name") as string,
@@ -177,14 +181,11 @@ ESTIMATED BUDGET: ${money.format(detailedEstimate.low)} – ${money.format(detai
       timestamp: new Date().toISOString(),
     };
     try {
-      await fetch("/api/contact", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      await submitBuildBrief(payload);
       setSent(true);
+      setBriefText("");
     } catch {
-      setSent(true);
+      setSubmitError("We could not confirm that your brief was submitted. Your details are still here. Please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -484,8 +485,8 @@ ESTIMATED BUDGET: ${money.format(detailedEstimate.low)} – ${money.format(detai
           {sent ? (
             <div className="success" role="status">
               <span>✓</span>
-              <h3>Your build brief is ready.</h3>
-              <p>This demo form is ready to connect to your email, CRM, or scheduling workflow before launch.</p>
+              <h3>Your build brief was submitted.</h3>
+              <p>Thank you for sharing your project details.</p>
               <button type="button" className="link" onClick={() => setSent(false)}>Send another brief <Arrow /></button>
             </div>
           ) : (
@@ -513,8 +514,9 @@ ESTIMATED BUDGET: ${money.format(detailedEstimate.low)} – ${money.format(detai
                   required
                 />
               </label>
+              {submitError && <p role="alert">{submitError}</p>}
               <button className="button full" type="submit" disabled={submitting}>{submitting ? "Sending…" : <>Send my build brief <Arrow /></>}</button>
-              <small>Use this form as the front end for your lead workflow. Connect it to your inbox or CRM before publishing.</small>
+              <small>Share the context you are comfortable providing at this stage.</small>
             </>
           )}
         </form>
