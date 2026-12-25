@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import seedPosts from "../../app/blog/data/posts.json";
+import { dynamoConfigured, readDynamoPublished, writeDynamoPublished } from "./dynamodb";
 import type { BlogPost } from "./types";
 
 const PUBLISHED_PATH = "data/published-posts.json";
@@ -90,6 +91,14 @@ export function mergePosts(published: BlogPost[], seed: BlogPost[] = seedPosts a
 }
 
 export async function listBlogPosts() {
+  if (dynamoConfigured()) {
+    try {
+      return mergePosts(await readDynamoPublished());
+    } catch (error) {
+      console.error("DynamoDB blog read failed", error);
+    }
+  }
+
   const token = process.env.GITHUB_TOKEN;
   if (token) {
     try {
@@ -103,6 +112,17 @@ export async function listBlogPosts() {
 }
 
 export async function publishBlogPost(post: BlogPost) {
+  if (dynamoConfigured()) {
+    await writeDynamoPublished(post);
+    const published = await readDynamoPublished();
+    try {
+      writeLocalPublished(published);
+    } catch {
+      // Vercel filesystem is read-only; DynamoDB is the source of truth.
+    }
+    return mergePosts(published);
+  }
+
   const token = process.env.GITHUB_TOKEN;
   if (token) {
     const remote = await readGithubPublished(token);
@@ -121,6 +141,8 @@ export async function publishBlogPost(post: BlogPost) {
     writeLocalPublished(next);
     return mergePosts(next);
   } catch {
-    throw new Error("Blog publishing storage is not configured. Set GITHUB_TOKEN on the server.");
+    throw new Error(
+      "Blog publishing storage is not configured. Set AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, and DYNAMODB_TABLE on the server.",
+    );
   }
 }
