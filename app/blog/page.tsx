@@ -8,18 +8,6 @@ import INITIAL_POSTS from "./data/posts.json";
 
 const initialPostsData = INITIAL_POSTS as BlogPost[];
 
-function mergeClientPosts(primary: BlogPost[], extra: BlogPost[]) {
-  const seen = new Set<string>();
-  const merged: BlogPost[] = [];
-  for (const post of [...primary, ...extra]) {
-    const key = post.slug || post.id;
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    merged.push(post);
-  }
-  return merged;
-}
-
 export default function BlogPage() {
   const [posts, setPosts] = useState<BlogPost[]>(initialPostsData);
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
@@ -40,33 +28,28 @@ export default function BlogPage() {
   const [newReadTime, setNewReadTime] = useState("5 min read");
   const [previewTab, setPreviewTab] = useState<"edit" | "preview">("edit");
 
-  // Load published posts from the server, then merge any posts saved in this browser.
+  // Load published posts from the server database only.
   useEffect(() => {
     let cancelled = false;
+    try {
+      localStorage.removeItem("roytech_blog_posts");
+    } catch {
+      // ignore
+    }
     const load = async () => {
-      let serverPosts = initialPostsData;
       try {
         const response = await fetch("/api/blog");
         if (response.ok) {
           const json = (await response.json()) as { posts?: BlogPost[] };
-          if (Array.isArray(json.posts) && json.posts.length > 0) serverPosts = json.posts;
+          if (!cancelled && Array.isArray(json.posts) && json.posts.length > 0) {
+            setPosts(json.posts);
+            return;
+          }
         }
       } catch {
         // keep seed posts
       }
-
-      let localPosts: BlogPost[] = [];
-      try {
-        const saved = localStorage.getItem("roytech_blog_posts");
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) localPosts = parsed as BlogPost[];
-        }
-      } catch {
-        localPosts = [];
-      }
-
-      if (!cancelled) setPosts(mergeClientPosts(serverPosts, localPosts));
+      if (!cancelled) setPosts(initialPostsData);
     };
     void load();
     return () => {
@@ -137,13 +120,7 @@ async function verifyPasscodeHash(passcode: string): Promise<boolean> {
         return;
       }
 
-      const updated = mergeClientPosts(json.posts ?? [json.post, ...posts], posts);
-      setPosts(updated);
-      try {
-        localStorage.setItem("roytech_blog_posts", JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
+      setPosts(json.posts ?? [json.post, ...posts]);
 
       setNewTitle("");
       setNewExcerpt("");
