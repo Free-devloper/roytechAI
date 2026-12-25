@@ -24,6 +24,15 @@ async function generateDynamicSitemap() {
   } catch (err) {
     console.warn("Could not read app/blog/data/posts.json:", err);
   }
+  try {
+    const published = JSON.parse(await readFile("data/published-posts.json", "utf8"));
+    if (Array.isArray(published)) {
+      const seen = new Set(blogPosts.map((post) => post.slug || post.id));
+      blogPosts = [...published.filter((post) => !seen.has(post.slug || post.id)), ...blogPosts];
+    }
+  } catch (err) {
+    console.warn("Could not read data/published-posts.json:", err);
+  }
 
   const blogRoutes = blogPosts.map((post) => ({
     url: `/blog/${post.slug || post.id}`,

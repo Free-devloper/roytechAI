@@ -19,6 +19,10 @@
     },
     "api/contact.js": {
       "maxDuration": 15
+    },
+    "api/blog.js": {
+      "includeFiles": "data/published-posts.json",
+      "maxDuration": 15
     }
   }
 }

@@ -2,22 +2,23 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { marked } from "marked";
-
-interface BlogPost {
-  id: string;
-  title: string;
-  slug: string;
-  category: "AI & Agents" | "Architecture" | "Product Strategy" | "Engineering";
-  date: string;
-  readTime: string;
-  author: string;
-  excerpt: string;
-  content: string;
-}
+import type { BlogPost } from "../../lib/blog/types";
 
 import INITIAL_POSTS from "./data/posts.json";
 
 const initialPostsData = INITIAL_POSTS as BlogPost[];
+
+function mergeClientPosts(primary: BlogPost[], extra: BlogPost[]) {
+  const seen = new Set<string>();
+  const merged: BlogPost[] = [];
+  for (const post of [...primary, ...extra]) {
+    const key = post.slug || post.id;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(post);
+  }
+  return merged;
+}
 
 export default function BlogPage() {
   const [posts, setPosts] = useState<BlogPost[]>(initialPostsData);
@@ -39,19 +40,38 @@ export default function BlogPage() {
   const [newReadTime, setNewReadTime] = useState("5 min read");
   const [previewTab, setPreviewTab] = useState<"edit" | "preview">("edit");
 
-  // Load local posts if published previously
+  // Load published posts from the server, then merge any posts saved in this browser.
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("roytech_blog_posts");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setPosts(parsed);
+    let cancelled = false;
+    const load = async () => {
+      let serverPosts = initialPostsData;
+      try {
+        const response = await fetch("/api/blog");
+        if (response.ok) {
+          const json = (await response.json()) as { posts?: BlogPost[] };
+          if (Array.isArray(json.posts) && json.posts.length > 0) serverPosts = json.posts;
         }
+      } catch {
+        // keep seed posts
       }
-    } catch {
-      // fallback to initial
-    }
+
+      let localPosts: BlogPost[] = [];
+      try {
+        const saved = localStorage.getItem("roytech_blog_posts");
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) localPosts = parsed as BlogPost[];
+        }
+      } catch {
+        localPosts = [];
+      }
+
+      if (!cancelled) setPosts(mergeClientPosts(serverPosts, localPosts));
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Filter posts
@@ -94,41 +114,46 @@ async function verifyPasscodeHash(passcode: string): Promise<boolean> {
   };
 
   // Handle New Post Publish
-  const handlePublish = (e: React.FormEvent) => {
+  const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim() || !newContent.trim()) return;
 
-    const slug = newTitle
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/(^-|-$)+/g, "");
-
-    const newPost: BlogPost = {
-      id: `post-${Date.now()}`,
-      title: newTitle,
-      slug: slug || `post-${Date.now()}`,
-      category: newCategory,
-      date: new Date().toISOString().split("T")[0],
-      readTime: newReadTime || "4 min read",
-      author: "Rehan Ghafoor",
-      excerpt: newExcerpt || newTitle,
-      content: newContent,
-    };
-
-    const updated = [newPost, ...posts];
-    setPosts(updated);
     try {
-      localStorage.setItem("roytech_blog_posts", JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
+      const response = await fetch("/api/blog", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          passcode: adminPasscode,
+          title: newTitle,
+          category: newCategory,
+          excerpt: newExcerpt,
+          content: newContent,
+          readTime: newReadTime,
+        }),
+      });
+      const json = (await response.json()) as { post?: BlogPost; posts?: BlogPost[]; error?: string };
+      if (!response.ok || !json.post) {
+        setAuthError(json.error || "Could not publish this post.");
+        return;
+      }
 
-    // Reset Form
-    setNewTitle("");
-    setNewExcerpt("");
-    setNewContent("");
-    setIsAdminOpen(false);
-    setActivePost(newPost);
+      const updated = mergeClientPosts(json.posts ?? [json.post, ...posts], posts);
+      setPosts(updated);
+      try {
+        localStorage.setItem("roytech_blog_posts", JSON.stringify(updated));
+      } catch {
+        // ignore
+      }
+
+      setNewTitle("");
+      setNewExcerpt("");
+      setNewContent("");
+      setAuthError("");
+      setIsAdminOpen(false);
+      setActivePost(json.post);
+    } catch {
+      setAuthError("Could not publish this post. Check the server connection and try again.");
+    }
   };
 
   const renderedActiveContent = useMemo(() => {
@@ -221,7 +246,7 @@ async function verifyPasscodeHash(passcode: string): Promise<boolean> {
               />
             </div>
             <div className="category-pills">
-              {["All", "AI & Agents", "Architecture", "Product Strategy"].map((cat) => (
+              {["All", "AI & Agents", "Architecture", "Product Strategy", "Engineering"].map((cat) => (
                 <button
                   type="button"
                   key={cat}
@@ -389,6 +414,7 @@ async function verifyPasscodeHash(passcode: string): Promise<boolean> {
                   </div>
                 )}
 
+                {authError && <div className="auth-error">{authError}</div>}
                 <div className="modal-actions">
                   <button
                     type="button"

@@ -19,6 +19,7 @@ await esbuild.build({
   absWorkingDir: root,
   entryPoints: {
     assistant: join(root, "server", "vercel-assistant.ts"),
+    blog: join(root, "server", "vercel-blog.ts"),
     contact: join(root, "server", "vercel-contact.ts"),
     voice: join(root, "server", "vercel-voice.ts"),
   },
